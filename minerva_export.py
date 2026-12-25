@@ -167,6 +167,10 @@ def export_map(client, project, map_id, columns, with_reactions, out, extension)
     return len(elements), len(reactions)
 
 
+def id_list(text):
+    return [int(part) for part in text.split(",")]
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(
         description="Export the elements and reactions of a MINERVA disease map.",
@@ -178,8 +182,8 @@ def parse_args(argv):
     parser.add_argument("--project", help="project id (default: the server's default project)")
     parser.add_argument("--list-projects", action="store_true",
                         help="list the projects you can read, then stop")
-    parser.add_argument("--map-id", type=int, action="append", metavar="ID",
-                        help="export only this map; can be repeated (default: all maps)")
+    parser.add_argument("--map-id", type=id_list, metavar="ID[,ID...]",
+                        help="export only these maps (default: all maps)")
     parser.add_argument("--columns", default=",".join(ELEMENT_COLUMNS),
                         help="element fields to export (default: %(default)s)")
     parser.add_argument("--reactions", action="store_true", help="also export the reactions")
@@ -248,8 +252,8 @@ def run(args):
     write_table(summary, header, args.out / f"maps.{args.format}")
     print(f"Files are in {args.out.resolve()}")
     if failed:
-        retry = " ".join(f"--map-id {map_id}" for map_id in failed)
-        print(f"{len(failed)} map(s) not exported. To try them again, add: {retry}",
+        retry = ",".join(str(map_id) for map_id in failed)
+        print(f"{len(failed)} map(s) not exported. To try them again, add: --map-id {retry}",
               file=sys.stderr)
         return 1
     return 0

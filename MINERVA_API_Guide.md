@@ -7,6 +7,7 @@ This guide shows how to read a disease map from a program instead of the browser
 - [How a map is organised](#how-a-map-is-organised)
 - [Your first requests](#your-first-requests)
 - [Common tasks](#common-tasks)
+- [The same in R](#the-same-in-r)
 - [Element fields](#element-fields)
 - [Logging in](#logging-in)
 - [Using the new API](#using-the-new-api)
@@ -41,7 +42,7 @@ An API is not the same as a plugin. A plugin is JavaScript that runs inside the 
 
 Servers are upgraded at different times, so check the version first (see [Your first requests](#your-first-requests)). On a server older than 22, use the legacy API. On version 22 or later, both work, but the new API is the better choice for code you want to keep.
 
-The examples below use the legacy API, because it works on both older and current servers. The script in this repository uses it for the same reason. [Using the new API](#using-the-new-api) shows what changes.
+The examples below use the legacy API, because it works on both older and current servers. The export tool in this repository uses it for the same reason. [Using the new API](#using-the-new-api) shows what changes.
 
 ## How a map is organised
 
@@ -119,7 +120,7 @@ MINERVA 22.0.7 - project covid19_map_29Jul2026
 1361 Adaptive immunity
 ```
 
-If all you want is the tables, you do not need to write any code. Use [minerva_export.py](README.md#use).
+If you prefer R, see [The same in R](#the-same-in-r). If all you want is the tables, you do not need to write any code: use the [export tool](README.md#use-in-the-terminal) in this repository, in Python or R.
 
 ## Common tasks
 
@@ -141,7 +142,9 @@ These addresses all start with `https://<server>/minerva/api/projects/<projectId
 | Chemicals by name | `chemicals:search?query=stilbene%20oxide` |
 | Data overlays | `overlays/` |
 | Data of one overlay | `overlays/<overlayId>/models/*/bioEntities/` |
-| The project's source file | `:downloadSource`, directly after the project id, with no slash |
+| The project's source file, often a zip | `:downloadSource`, directly after the project id, with no slash |
+
+An empty list, `[]`, means that nothing was found. It is not an error.
 
 ### Find a gene and what it takes part in
 
@@ -158,7 +161,7 @@ for r in get(f"{base}/reactions/", participantId=",".join(ids), columns="id,mode
     print(map_names[r["modelId"]], r["id"], r["type"])
 ```
 
-ACE2 appears 39 times in the COVID-19 map. Sending all the ids together needs one request instead of 39.
+ACE2 appears 41 times in the COVID-19 map. Sending all the ids together needs one request instead of 41.
 
 ### Build a network
 
@@ -213,9 +216,75 @@ curl -X POST --data-binary @my_map.xml -H "Content-Type: text/plain" \
 
 The formats are `CellDesigner_SBML`, `SBML`, `SBGN-ML` and `GPML`. For an image, use `convert/image/CellDesigner_SBML:png` (or `pdf`, `svg`) and `Content-Type: application/octet-stream`.
 
+## The same in R
+
+These examples use the `httr2` and `jsonlite` packages. `simplifyVector = TRUE` turns each list into a data frame.
+
+**First requests:**
+
+```r
+library(httr2)
+
+server <- "https://covid19map.elixir-luxembourg.org/minerva"
+
+minerva <- function(path, ...) {
+  request(paste0(server, "/api/", path)) |>
+    req_url_query(...) |>
+    req_perform() |>
+    resp_body_json(simplifyVector = TRUE)
+}
+
+config <- minerva("configuration/")
+project <- config$options$value[config$options$type == "DEFAULT_MAP"]
+cat("MINERVA", config$version, "- project", project, "\n")
+
+maps <- minerva(paste0("projects/", project, "/models/"))
+print(maps[, c("idObject", "name")])
+
+map_id <- maps$idObject[1]
+base <- paste0("projects/", project, "/models/", map_id, "/bioEntities/")
+elements <- minerva(paste0(base, "elements/"), columns = "id,name,type,references")
+print(head(elements[, c("id", "name", "type")]))
+print(elements$references[[2]][, c("type", "resource")])   # annotations of the second element
+```
+
+**Find a gene and what it takes part in:**
+
+```r
+everywhere <- paste0("projects/", project, "/models/*/bioEntities")
+
+hits <- minerva(paste0(everywhere, ":search"), query = "ACE2", perfectMatch = "true")
+ids <- hits$id[hits$type == "ALIAS"]
+found <- minerva(paste0(everywhere, "/reactions/"),
+                 participantId = paste(ids, collapse = ","), columns = "id,modelId,type")
+found$map <- maps$name[match(found$modelId, maps$idObject)]
+print(head(found[, c("map", "id", "type")]))
+```
+
+**Build a network:**
+
+```r
+reactions <- minerva(paste0(base, "reactions/"),
+                     columns = "id,type,reactants,products,modifiers")
+
+edges <- do.call(rbind, lapply(seq_len(nrow(reactions)), function(i) {
+  reactants <- reactions$reactants[[i]]
+  modifiers <- reactions$modifiers[[i]]
+  sources <- data.frame(
+    source = as.integer(c(reactants$aliasId, modifiers$aliasId)),
+    type = c(rep(reactions$type[i], length(reactants$aliasId)), as.character(modifiers$type))
+  )
+  # Without a shared column, merge() pairs every source with every product.
+  merge(sources, data.frame(target = as.integer(reactions$products[[i]]$aliasId)))
+}))
+edges$source <- elements$name[match(edges$source, elements$id)]
+edges$target <- elements$name[match(edges$target, elements$id)]
+print(head(edges))
+```
+
 ## Element fields
 
-Without `columns`, the server sends every field, which is slow on a large map. These are the fields people ask for most, and you can pass any of them to `minerva_export.py --columns`:
+Without `columns`, the server sends every field, which is slow on a large map. These are the fields people ask for most, and you can pass any of them to the export tool with `--columns`:
 
 | Field | Content |
 | --- | --- |
@@ -243,7 +312,7 @@ curl -X POST "$SERVER/api/doLogin" --data-urlencode "login=your_login" --data-ur
 curl --cookie "MINERVA_AUTH_TOKEN=your_token" "$SERVER/api/projects/"
 ```
 
-This is also the token that `minerva_export.py` reads from the `MINERVA_TOKEN` environment variable. When you finish, `POST` to `api/doLogout` with the same cookie.
+This is also the token that the export tool reads from the `MINERVA_TOKEN` environment variable. When you finish, `POST` to `api/doLogout` with the same cookie.
 
 **New API.** Create an access token in your user panel on the MINERVA website. It can last up to a year, and you can cancel it at any time. Send it in a header:
 
@@ -295,7 +364,29 @@ for project in get_all("projects/"):
     print(project["projectId"], project["name"])
 ```
 
-`size` can be at most 10000.
+`size` can be at most 10000. In R, the same function is:
+
+```r
+library(httr2)
+
+server <- "https://your-server.org/minerva"
+
+get_all <- function(path, token = NULL) {
+  items <- list()
+  page <- 0
+  repeat {
+    req <- request(paste0(server, "/new_api/", path)) |>
+      req_url_query(page = page, size = 1000)
+    if (!is.null(token)) req <- req_auth_bearer_token(req, token)
+    data <- req |> req_perform() |> resp_body_json()
+    items <- c(items, data$content)
+    page <- page + 1
+    if (page >= data$totalPages) return(items)
+  }
+}
+
+for (project in get_all("projects/")) cat(project$projectId, project$name, "\n")
+```
 
 ## When something goes wrong
 
@@ -304,7 +395,7 @@ for project in get_all("projects/"):
 | `401` or `403` | The content is not public, your token has expired, or your account lacks the permission. |
 | `404` | A wrong project id, map id or address. Check spelling, capital letters and the slash at the end. |
 | `429`, `502`, `503`, `504` | The server is busy or restarting. Wait, then try again a limited number of times. |
-| `418`, or a page that says "Request Rejected" | A firewall in front of the server has blocked you, probably for sending too many requests in a short time. Stop, wait, and continue more slowly. |
+| `418`, or a page that says "Request Rejected" | A firewall in front of the server has refused you. Sending many requests in a short time is a common reason. Stop, and try again more slowly after a few hours. If it goes on, write to the people who run the server. |
 | HTML instead of JSON | The address is a web page, not the API. Check that it contains `/minerva/api/` or `/minerva/new_api/`. |
 | Exactly 20 results | You read only the first page of the new API. |
 | Worked last month, now finds nothing | The project may have been replaced by a newer edition with a different `projectId`. List the projects again. |
@@ -314,7 +405,7 @@ for project in get_all("projects/"):
 - **Write down the version.** Save the project id, the MINERVA version and the date with your results. Maps are updated, and numeric ids belong to one uploaded edition of a map, so do not use them to compare two editions. Compare database identifiers instead.
 - **Ask for less.** Use `columns`, and wait a second or two between requests. These are shared academic servers, and some block programs that go too fast.
 - **Save what you download**, and work from the files instead of asking the server again.
-- **Be careful with gene names in CSV files.** Excel can turn names such as `SEPT2` or `MARCH1` into dates when it opens a CSV. An `.xlsx` file made by the script does not have this problem.
+- **Be careful with gene names in CSV files.** Excel can turn names such as `SEPT2` or `MARCH1` into dates when it opens a CSV. An `.xlsx` file made by the export tool does not have this problem.
 - **Cite the map** you use as well as MINERVA. Most maps have their own publication and terms of use.
 
 ## Further reading
