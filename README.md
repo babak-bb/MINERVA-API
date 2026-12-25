@@ -9,7 +9,7 @@ MINERVA is a web platform for exploring disease maps. Everything you see in a ma
 | [MINERVA_API_Guide.md](MINERVA_API_Guide.md) | A short, practical guide to the API, with examples you can copy |
 | [minerva_export.py](minerva_export.py) | A script that saves the elements and reactions of any MINERVA map as Excel or CSV tables |
 
-This repository is about the API. MINERVA plugins are covered separately, in the [plugin](https://github.com/babak-bb/plugin) repository.
+This repository is about the API. MINERVA plugins are covered separately, in the [MINERVA-Plugins](https://github.com/babak-bb/MINERVA-Plugins) repository.
 
 ## Install
 
